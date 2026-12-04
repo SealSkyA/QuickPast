@@ -32,14 +32,19 @@ body{
 .iconbtn:active{box-shadow:var(--in-sm)}
 .iconbtn svg{width:15px;height:15px}
 .iconbtn.close:hover{color:var(--err)}
-/* 图片区：默认 contain 居中；放大后容器变可滚动 + 拖拽平移查看 */
+/* 图片区：默认 contain 居中；放大后以窗口为视口，拖拽平移，不显示滚动条 */
 .vbody{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:hidden}
+/* 放大态：去掉内边距，让窗口本身成为图片画布（避免出现“内框”感） */
+body.zoom-mode .vbody{padding:0}
 #imgWrap{max-width:100%;max-height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
-#imgWrap.zoomed{display:block;overflow:auto;cursor:grab}
+#imgWrap.zoomed{display:block;overflow:auto;cursor:grab;
+  scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior:none}
+#imgWrap.zoomed::-webkit-scrollbar{width:0;height:0;display:none}
 #imgWrap.zoomed.dragging{cursor:grabbing;user-select:none}
 #viewImg{max-width:100%;max-height:100%;object-fit:contain;border-radius:12px;box-shadow:var(--in-sm);
   display:block;transition:transform .15s ease;cursor:zoom-in}
-#viewImg.zoomed{transform:scale(1.6);transform-origin:top left;cursor:grab;border-radius:0}
+/* 放大：去圆角/内阴影（放大后 inset 阴影会变成一圈“边框”），窗口本身即画布 */
+#viewImg.zoomed{transform:scale(1.6);transform-origin:top left;cursor:grab;border-radius:0;box-shadow:none}
 /* 底栏 */
 .foot{display:flex;align-items:center;gap:10px;padding:12px 14px 14px;flex:none}
 .fname{flex:1;min-width:0;font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -118,7 +123,9 @@ function toggleZoom(){
   const im = document.getElementById('viewImg');
   wrap.classList.toggle('zoomed');
   im.classList.toggle('zoomed');
-  if(wrap.classList.contains('zoomed')){ wrap.scrollLeft = 0; wrap.scrollTop = 0; }
+  const on = wrap.classList.contains('zoomed');
+  document.body.classList.toggle('zoom-mode', on);
+  if(on){ wrap.scrollLeft = 0; wrap.scrollTop = 0; }
   saveViewerState();
 }
 // 放大后拖拽平移查看（按住左键拖动图片）
@@ -157,6 +164,7 @@ function showImage(id, name){
   const im = document.getElementById('viewImg');
   wrap.classList.remove('zoomed');
   im.classList.remove('zoomed');
+  document.body.classList.remove('zoom-mode');
   im.removeAttribute('src');
   const st = loadViewerState();
   const fn = document.getElementById('fname');
@@ -171,6 +179,7 @@ function showImage(id, name){
           if(st.zoomed){
             wrap.classList.add('zoomed');
             im.classList.add('zoomed');
+            document.body.classList.add('zoom-mode');
             wrap.scrollLeft = st.sl || 0;
             wrap.scrollTop = st.st || 0;
           }
