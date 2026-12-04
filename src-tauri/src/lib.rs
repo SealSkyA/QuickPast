@@ -466,19 +466,24 @@ fn toggle_main(app: &AppHandle, show_taskbar: bool) {
         } else {
             // 「复制并粘贴」：记录呼出前的输入上下文（前台窗口+光标），必须在本窗口 show 之前
             snapshot_last_input();
-            // 唤醒前恢复保存的几何：静默启动（--hidden）不 restore、窗口停在 tauri.conf 默认布局，
-            // 只有这里应用 window.geometry 才能恢复到用户上次的窗口位置/大小
-            apply_geometry(app);
-            let _ = w.unminimize(); // 从任务栏/最小化状态还原
-            let _ = w.show();
-            // 快捷键呼出：任务栏不显示图标（只留托盘）；单击托盘呼出：任务栏图标正常显示
-            let _ = w.set_skip_taskbar(!show_taskbar);
-            let _ = w.set_focus();
+            wake_main(app, show_taskbar);
             hlog("show+focus");
         }
     } else {
         hlog("toggle_main: main window NOT FOUND");
     }
+}
+
+/// 唤醒主窗口（所有唤醒入口共用：托盘单击/菜单、全局热键、第二实例启动）。
+/// 静默自启（--hidden）时不 restore_geometry，窗口几何停在 tauri.conf 默认值，
+/// 因此必须先 apply_geometry 再从隐藏状态显示，才能回到用户上次的位置/大小。
+pub fn wake_main(app: &AppHandle, show_taskbar: bool) {
+    let Some(w) = app.get_window(MAIN_LABEL) else { return };
+    apply_geometry(app);
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_skip_taskbar(!show_taskbar);
+    let _ = w.set_focus();
 }
 
 /* ────────────── 单击行为：复制并粘贴（Windows） ────────────── */

@@ -7,8 +7,6 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::Duration;
 
-use tauri::Manager;
-
 use tauri::AppHandle;
 
 /// 独占/唤醒端口（冷门端口，避免与应用自身协议端口冲突）
@@ -33,13 +31,9 @@ pub fn spawn_wake_listener(app: AppHandle, listener: TcpListener) {
         for stream in listener.incoming() {
             match stream {
                 Ok(_) => {
-                    // 第二个实例启动：呼出主窗口（与旧插件行为一致：不重复开进程）
-                    if let Some(w) = app.get_window(crate::MAIN_LABEL) {
-                        let _ = w.unminimize();
-                        let _ = w.show();
-                        let _ = w.set_skip_taskbar(false);
-                        let _ = w.set_focus();
-                    }
+                    // 第二个实例启动（双击桌面快捷方式/再次运行）：呼出主窗口。
+                    // 必须走统一唤醒入口，否则静默启动（--hidden）后窗口停在默认几何。
+                    crate::wake_main(&app, true);
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(200));
