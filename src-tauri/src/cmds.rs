@@ -637,10 +637,8 @@ pub fn qp_show_about(app: AppHandle) -> Result<(), String> {
     let w = app
         .get_window(crate::ABOUT_LABEL)
         .ok_or_else(|| "about 窗口不存在".to_string())?;
-    let _ = w.unminimize();
-    let _ = w.show();
     let _ = w.center(); // 每次呼出保持在屏幕中间
-    let _ = w.set_focus();
+    crate::bring_to_front(&w);
     Ok(())
 }
 
@@ -655,10 +653,8 @@ pub fn qp_viewer_show(app: AppHandle, id: u64, name: Option<String>) -> Result<(
     // 记录当前预览图片 id（viewer 页面轮询兜底，防事件时序丢失）
     *app.state::<crate::AppState>().viewer_id.lock().unwrap() = Some(id);
     let _ = w.emit_all("viewer:show", serde_json::json!({ "id": id, "name": name }));
-    let _ = w.unminimize();
-    let _ = w.show();
     let _ = w.center();
-    let _ = w.set_focus();
+    crate::bring_to_front(&w);
     Ok(())
 }
 

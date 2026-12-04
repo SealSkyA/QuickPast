@@ -486,6 +486,18 @@ pub fn wake_main(app: &AppHandle, show_taskbar: bool) {
     let _ = w.set_focus();
 }
 
+/// 把辅助窗口（图片预览 / 关于）带到最前：先显示，再临时置顶并聚焦，最后取消置顶。
+/// 仅 set_focus 时，Windows 的前台窗口锁定策略可能让新窗口仍排在同进程主窗口之后
+/// （表现为图片预览被主窗口遮挡）；临时 TOPMOST 可可靠越过同级 z 序。
+/// 取消 TOPMOST 后窗口留在同级最上层，不会一直压住其他应用的窗口。
+pub fn bring_to_front(w: &tauri::Window) {
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_always_on_top(true);
+    let _ = w.set_focus();
+    let _ = w.set_always_on_top(false);
+}
+
 /* ────────────── 单击行为：复制并粘贴（Windows） ────────────── */
 
 /// 呼出主窗口前记录的上文：之前的前台窗口 + 鼠标屏幕坐标。
