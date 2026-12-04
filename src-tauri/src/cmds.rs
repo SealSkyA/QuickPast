@@ -207,26 +207,92 @@ pub fn qp_set_autostart(app: AppHandle, mode: String) -> Result<(), String> {
     settings::set_key(&app, "autostart", Value::String(mode.into())).map_err(|e| e.to_string())
 }
 
+/// 直接读 HKCU\...\Run\QuickCopy（Win32 API，不启子进程）。
+/// 之前用 reg.exe + Command::output()：子进程输出读取在 WebView2 环境下会长时间
+/// 阻塞（实测启动延迟 ~9s，极端情况永久挂起，见 docs/技术陷阱记录.md）。
+#[cfg(windows)]
+fn read_run_value() -> Option<String> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegOpenKeyExW(
+            hkey: usize,
+            lp_sub_key: *const u16,
+            ul_options: u32,
+            sam_desired: u32,
+            phk_result: *mut isize,
+        ) -> i32;
+        fn RegQueryValueExW(
+            hkey: isize,
+            lp_value_name: *const u16,
+            lp_reserved: *mut u32,
+            lp_type: *mut u32,
+            lp_data: *mut u8,
+            lpcb_data: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(hkey: isize) -> i32;
+    }
+    const HKEY_CURRENT_USER: usize = 0x8000_0001;
+    const KEY_QUERY_VALUE: u32 = 0x0001;
+    const REG_SZ: u32 = 1;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let sub = wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    let name = wide("QuickCopy");
+    unsafe {
+        let mut hk: isize = 0;
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_QUERY_VALUE, &mut hk) != 0 {
+            return None;
+        }
+        let mut ty: u32 = 0;
+        let mut cb: u32 = 0;
+        // 第一次查询取数据长度（lpData 为 null）
+        let r = RegQueryValueExW(
+            hk,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            std::ptr::null_mut(),
+            &mut cb,
+        );
+        if r != 0 {
+            RegCloseKey(hk);
+            return None;
+        }
+        // 多留 2 字节，防止无结束符的异常数据
+        let mut buf = vec![0u8; cb as usize + 2];
+        let mut cb2 = buf.len() as u32;
+        let r = RegQueryValueExW(
+            hk,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            buf.as_mut_ptr(),
+            &mut cb2,
+        );
+        RegCloseKey(hk);
+        if r != 0 || ty != REG_SZ {
+            return None;
+        }
+        let units: Vec<u16> = buf
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|u| *u != 0)
+            .collect();
+        Some(String::from_utf16_lossy(&units))
+    }
+}
+
 /// 读取系统当前开机自启状态（只读，不改写）：返回 "silent" / "front" / None（未开启）。
 /// Windows：解析注册表 Run 键 QuickCopy 的值是否带 --hidden；
 /// Linux：解析 ~/.config/autostart/QuickCopy.desktop 的 Exec 行。
 pub fn autostart_detect_system() -> Option<String> {
     #[cfg(windows)]
     {
-        let out = std::process::Command::new("reg")
-            .args([
-                "query",
-                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                "/v",
-                "QuickCopy",
-            ])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let s = String::from_utf8_lossy(&out.stdout).to_string();
-        if s.contains("QuickCopy.exe") {
+        let s = read_run_value()?;
+        if s.to_ascii_lowercase().contains("quickcopy.exe") {
             return Some(if s.contains("--hidden") { "silent" } else { "front" }.into());
         }
         None
@@ -245,23 +311,31 @@ pub fn autostart_detect_system() -> Option<String> {
     }
 }
 
-/// 确保设置里有合法的 autostart 值（启动时调用一次）：
+/// 确保设置里的 autostart 与系统实际状态一致（启动时调用一次）：
 /// - 旧布尔值迁移：true → "silent"（旧版本自启就是固定带 --hidden 的静默模式）、false → "off"
-/// - 从未设置过（首次安装/首启）：按系统当前实际状态对齐。NSIS 安装器勾选了「开机自启（静默）」
-///   会写注册表 `"<exe>" --hidden` → 这里初始化为 "silent"；安装器取消勾选 → 无注册表项 → "off"。
+/// - 以系统实际状态为准校准：NSIS 安装器直接写/删注册表（不经过应用），若旧 settings.json
+///   仍是 "off"，会出现「安装时勾选了静默、设置页却显示关闭」的不一致。注册表/XDG 文件是
+///   唯一事实来源，设置值只是它的镜像，这里在每次启动时对齐（安装器勾选 → silent，
+///   取消勾选 → off，用户在系统启动项里禁用 → off）。
 pub fn ensure_autostart_setting(app: &tauri::AppHandle) {
-    match settings::get_key(app, "autostart") {
-        Ok(Some(v)) => {
-            if let Some(b) = v.as_bool() {
-                let mode = if b { "silent" } else { "off" };
-                let _ = settings::set_key(app, "autostart", serde_json::json!(mode));
-            }
-        }
-        Ok(None) => {
-            let mode = autostart_detect_system().unwrap_or_else(|| "off".into());
+    if let Ok(Some(v)) = settings::get_key(app, "autostart") {
+        if let Some(b) = v.as_bool() {
+            let mode = if b { "silent" } else { "off" };
             let _ = settings::set_key(app, "autostart", serde_json::json!(mode));
         }
-        Err(_) => {}
+    }
+    // 系统实际状态（reg query / .desktop 文件）→ 校准设置值
+    if let Some(mode) = autostart_detect_system() {
+        let cur = settings::get_key(app, "autostart").ok().flatten();
+        if cur.as_ref().and_then(|v| v.as_str()) != Some(mode.as_str()) {
+            let _ = settings::set_key(app, "autostart", serde_json::json!(mode));
+        }
+    } else {
+        // 系统未开启自启（无注册表项 / 无 .desktop）：设置也应为 off
+        let cur = settings::get_key(app, "autostart").ok().flatten();
+        if cur.as_ref().and_then(|v| v.as_str()) != Some("off") {
+            let _ = settings::set_key(app, "autostart", serde_json::json!("off"));
+        }
     }
 }
 
