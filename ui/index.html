@@ -572,6 +572,7 @@ button:disabled{opacity:.45;box-shadow:none}
             <option value="front">前台自启</option>
             <option value="silent" selected>静默启动</option>
           </select></div></div>
+        <div class="row"><div class="lbl"><b>过滤规则</b><span>用逗号分隔关键词（如：密码,账号,银行卡）；复制/剪切的内容模糊命中时不记录</span></div><div class="ctl"><input type="text" id="filterInput" placeholder="密码,账号,银行卡" title="逗号分隔；不区分大小写，包含即命中" style="width:230px;font-size:12.5px;text-align:left"></div></div>
       </div>
       <div class="set" id="set-file">
         <div class="row"><div class="lbl"><b>快速保存</b><span>默认关：他人推送时需点接收</span></div><div class="ctl"><label class="sw"><input type="checkbox" id="fastSave"><i></i></label></div></div>
@@ -1843,6 +1844,11 @@ renderList(); renderDevs(); loadFav();
       if (el && typeof v === 'number') el.value = v;
     }).catch(() => {});
   });
+  /* —— 过滤规则：回填（逗号分隔关键词，命中则不记录） —— */
+  T.invoke('get_setting', { key: 'filter.keywords' }).then(v => {
+    const el = document.getElementById('filterInput');
+    if (el && typeof v === 'string') el.value = v;
+  }).catch(() => {});
   /* —— 默认分类：启动时定位到所选分类（默认全部） —— */
   T.invoke('get_setting', { key: 'defaultCat' }).then(v => {
     const c = (v && typeof v === 'string') ? v : 'all';
@@ -2089,6 +2095,9 @@ renderList(); renderDevs(); loadFav();
       T.invoke('set_setting', { key: 'fontSize', value: n }).catch(() => {});
       if (typeof applyFontSize === 'function') applyFontSize(n);
     }
+    // 过滤规则（敏感内容关键词，命中则不记录到历史）
+    const flt = document.getElementById('filterInput');
+    if (flt) T.invoke('set_setting', { key: 'filter.keywords', value: flt.value.trim() }).catch(() => {});
     // 保存目录（接收落地目录）
     const sd = document.getElementById('saveDirInput');
     if (sd && sd.value && sd.value.trim()) {

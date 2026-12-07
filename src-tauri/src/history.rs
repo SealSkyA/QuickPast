@@ -320,6 +320,37 @@ fn next_id(items: &[Item]) -> u64 {
 /// 串行化所有剪贴板读写可避免命令卡死。
 pub static CLIP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// 敏感内容过滤：设置页「过滤规则」为逗号/空白分隔的关键词（如 密码,账号,银行卡）。
+/// 不区分大小写的子串模糊匹配：文本查正文，文件/图片查名称；命中则不写入历史。
+fn hits_filter(app: &AppHandle, it: &Item) -> bool {
+    let raw = settings::get_key(app, "filter.keywords")
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+    let keywords: Vec<String> = raw
+        .split(|c: char| c == ',' || c == '，' || c == ';' || c == '；' || c.is_whitespace())
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if keywords.is_empty() {
+        return false;
+    }
+    let mut hay = String::new();
+    if let Some(b) = it.body.as_deref() {
+        hay.push_str(b);
+    }
+    if let Some(n) = it.name.as_deref() {
+        hay.push('\n');
+        hay.push_str(n);
+    }
+    if hay.is_empty() {
+        return false;
+    }
+    let hay = hay.to_lowercase();
+    keywords.iter().any(|k| hay.contains(k))
+}
+
 pub fn spawn_watcher(app: AppHandle) {
     let mut last: Option<ClipKey> = None;
     std::thread::spawn(move || loop {
@@ -337,6 +368,10 @@ pub fn spawn_watcher(app: AppHandle) {
             continue; // 内容未变化，去重
         }
         last = Some(key.clone());
+        // 敏感内容过滤：命中「过滤规则」关键词时不入库、不推送（复制/剪切同样生效）
+        if hits_filter(&app, &it) {
+            continue;
+        }
         // 用户从历史列表点击复制的内容：不新增、不移动、不去重（列表与序号保持不变）
         {
             let st = app.state::<crate::AppState>();
