@@ -7,23 +7,23 @@
 - 局域网设备发现（LocalSend v2 协议兼容）与文件互传
 - 界面为新拟物 Neumorphism 风格
 
-## 最新版本：0.3.0
+## 最新版本：0.3.1
 
 产物位于 `dist-release/`，三端同一版本号：
 
 | 端 | 产物 | 大小 | SHA256 |
 |---|---|---|---|
-| Windows x64 | `QuickCopy_0.3.0_x64-setup.exe` | 5,907,616 B | `29c6bbba81e13b866dab46d5789d0b3fb011f96fe1d2e9b66acda6a2377c7946` |
-| Android | `QuickCopy_0.3.0.apk` | 55,585,707 B | `040eabe065b8f2e1db4a9224d3eff8021f7a15fa59c41f68bc99774364c5d8ac` |
-| Linux arm64（麒麟/UOS） | `QuickCopy_0.3.0_arm64.deb` | 由 CI 构建 | 见对应 Release |
+| Windows x64 | `QuickCopy_0.3.1_x64-setup.exe` | 5,906,574 B | `682cb1a3e8435ad4b71c8f34cfff947d46e7cf683909a90fc53c14ef3b6062d8` |
+| Android | `QuickCopy_0.3.1.apk` | 55,585,707 B | `8a20e7c4019ef71aeba8722cafbba3c52e269a10aa54947af7f13a49aab92e1d` |
+| Linux arm64（麒麟/UOS） | `QuickCopy_0.3.1_arm64.deb` | 由 CI 构建 | 见对应 Release |
 
 各产物说明见 [`dist-release/README.md`](dist-release/README.md)。
 
 ## 安装
 
-- **Windows**：双击 `QuickCopy_0.3.0_x64-setup.exe`，按向导安装；默认开机静默自启（仅托盘常驻），呼出快捷键 `Ctrl+Alt+Z`
-- **Android**：安装 `QuickCopy_0.3.0.apk`（需允许「安装未知来源应用」）
-- **Linux（arm64）**：`sudo dpkg -i QuickCopy_0.3.0_arm64.deb`
+- **Windows**：双击 `QuickCopy_0.3.1_x64-setup.exe`，按向导安装；默认开机静默自启（仅托盘常驻），呼出快捷键 `Ctrl+Alt+Z`
+- **Android**：安装 `QuickCopy_0.3.1.apk`（需允许「安装未知来源应用」）
+- **Linux（arm64）**：`sudo dpkg -i QuickCopy_0.3.1_arm64.deb`
 
 ## 本版本（0.3.0）主要变更
 
@@ -58,7 +58,7 @@ ssh://git@www.021897.xyz:6622/lookupsky/EXE_APP_QuickCopy.git
 
 ```bash
 npx tauri build --features custom-protocol        # 生成 target/release/QuickCopy.exe（UI 内嵌）
-cd installer && "%LOCALAPPDATA%\tauri\NSIS\makensis.exe" -DVERSION=0.3.0 QuickCopy.nsi
+cd installer && "%LOCALAPPDATA%\tauri\NSIS\makensis.exe" -DVERSION=0.3.1 QuickCopy.nsi
 ```
 
 注意：必须用 `npx tauri build`（Tauri 1.x CLI），不要用 `cargo build --release`，否则 UI 不内嵌。
