@@ -136,6 +136,7 @@ pub fn run() {
             cmds::qp_download_progress,
             cmds::qp_install_update,
             cmds::qp_open_url,
+            cmds::qp_show_main,
             cmds::qp_show_about,
             cmds::qp_about_minimize,
             cmds::qp_about_toggle_max,

@@ -434,22 +434,75 @@ fn silent_cmd(prog: &str) -> std::process::Command {
     std::process::Command::new(prog)
 }
 
-/// 在线更新：读取 GitHub Releases 最新版本（系统 curl 静默请求，不弹终端框）。
-/// 顺带取回安装包资产地址，供 qp_download_update 在线下载。
-#[tauri::command]
-pub fn qp_check_update() -> Result<serde_json::Value, String> {
-    let out = silent_cmd("curl")
-        .args(["-fs", "--max-time", "12", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: QuickCopy"])
-        .arg("https://api.github.com/repos/SealSkyA/QuickPast/releases/latest")
+/// 更新检测源（按顺序尝试）：新 Gitea 仓库优先；连接失败时退回旧 GitHub 仓库。
+/// Gitea 使用自签证书（6600 端口），curl 需 -k 跳过校验。
+struct UpdateSource {
+    name: &'static str,
+    api: &'static str,
+    page: &'static str,
+    insecure: bool,
+}
+
+const UPDATE_SOURCES: [UpdateSource; 2] = [
+    UpdateSource {
+        name: "gitea",
+        api: "https://www.021897.xyz:6600/api/v1/repos/lookupsky/EXE_APP_QuickCopy/releases/latest",
+        page: "https://www.021897.xyz:6600/lookupsky/EXE_APP_QuickCopy/releases",
+        insecure: true,
+    },
+    UpdateSource {
+        name: "github",
+        api: "https://api.github.com/repos/SealSkyA/QuickPast/releases/latest",
+        page: "https://github.com/SealSkyA/QuickPast/releases",
+        insecure: false,
+    },
+];
+
+/// 更新检测诊断日志（%TEMP%\qp-update.log）
+fn ulog(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("qp-update.log"))
+    {
+        let _ = f.write_all(format!("{msg}\n").as_bytes());
+    }
+}
+
+/// 从单个源读取最新 Release，并归一化为前端使用的结构。
+fn fetch_update(src: &UpdateSource) -> Result<Value, String> {
+    let mut cmd = silent_cmd("curl");
+    if src.insecure {
+        cmd.arg("-k");
+    }
+    let out = cmd
+        .args([
+            "-fsS",
+            "--max-time",
+            "12",
+            "-H",
+            "Accept: application/json",
+            "-H",
+            "User-Agent: QuickCopy",
+        ])
+        .arg(src.api)
         .output()
         .map_err(|e| format!("无法启动 curl：{e}"))?;
     if !out.status.success() {
         let code = out.status.code().unwrap_or(-1);
-        return Err(if code == 22 { "仓库暂未发布任何版本".into() } else { format!("检查更新失败（curl exit {code}）") });
+        return Err(if code == 22 {
+            "仓库暂未发布任何版本".into()
+        } else {
+            format!("请求失败（curl exit {code}）")
+        });
     }
     let body = String::from_utf8_lossy(&out.stdout);
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("解析更新信息失败：{e}"))?;
-    let tag = v.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let v: Value = serde_json::from_str(&body).map_err(|e| format!("解析更新信息失败：{e}"))?;
+    let tag = v.get("tag_name").and_then(|t| t.as_str()).unwrap_or("");
+    if tag.is_empty() {
+        return Err("响应缺少版本号".into());
+    }
     let latest = tag.trim_start_matches('v').to_string();
     // 优先选安装包资产：Windows 找 .exe/.msi；Linux（麒麟/UOS）找 .deb
     let mut asset_name = String::new();
@@ -477,15 +530,40 @@ pub fn qp_check_update() -> Result<serde_json::Value, String> {
         }
     }
     let current = env!("CARGO_PKG_VERSION").to_string();
-    serde_json::to_value(serde_json::json!({
+    Ok(serde_json::json!({
         "current": current,
         "latest": latest,
-        "hasUpdate": !latest.is_empty() && cmp_version(&latest, &current) > 0,
-        "url": "https://github.com/SealSkyA/QuickPast/releases",
+        "hasUpdate": cmp_version(&latest, &current) > 0,
+        "source": src.name,
+        "url": src.page,
         "assetName": asset_name,
         "assetUrl": asset_url,
         "assetSize": asset_size,
-    })).map_err(|e| e.to_string())
+    }))
+}
+
+/// 在线更新：按优先级依次尝试 Gitea → GitHub，取第一个可用的最新版本。
+/// 顺带取回安装包资产地址，供 qp_download_update 在线下载。
+#[tauri::command]
+pub fn qp_check_update() -> Result<serde_json::Value, String> {
+    let mut errs: Vec<String> = Vec::new();
+    for src in UPDATE_SOURCES.iter() {
+        ulog(&format!("try {} -> {}", src.name, src.api));
+        match fetch_update(src) {
+            Ok(v) => {
+                ulog(&format!(
+                    "ok {} latest={} hasUpdate={}",
+                    src.name, v["latest"], v["hasUpdate"]
+                ));
+                return Ok(v);
+            }
+            Err(e) => {
+                ulog(&format!("fail {}: {e}", src.name));
+                errs.push(format!("{}：{e}", src.name));
+            }
+        }
+    }
+    Err(format!("检查更新失败（已尝试全部地址）｜{}", errs.join("｜")))
 }
 
 /// 在线下载新版本安装包（GitHub Release 资产），保存到应用缓存 downloads 目录。
@@ -583,14 +661,21 @@ const GH_MIRRORS: [&str; 4] = [
 
 fn do_download(url: &str, path: &std::path::Path) -> Result<String, String> {
     let tmp = path.with_extension("part");
-    let mut candidates: Vec<String> = Vec::with_capacity(1 + GH_MIRRORS.len());
-    candidates.push(url.to_string());
-    for m in GH_MIRRORS {
-        candidates.push(format!("{m}{url}"));
+    // 加速镜像只对 GitHub 资产有效；Gitea（自签证书）直连，不加镜像前缀
+    let is_github = url.contains("github.com") || url.contains("githubusercontent.com");
+    let mut candidates: Vec<String> = vec![url.to_string()];
+    if is_github {
+        for m in GH_MIRRORS {
+            candidates.push(format!("{m}{url}"));
+        }
     }
     for cand in &candidates {
         let _ = std::fs::remove_file(&tmp);
-        let out = silent_cmd("curl")
+        let mut cmd = silent_cmd("curl");
+        if cand.starts_with("https://www.021897.xyz") {
+            cmd.arg("-k"); // 更新源 1（Gitea 6600）为自签证书
+        }
+        let out = cmd
             .args(["-Lfs", "--connect-timeout", "8", "--max-time", "300", "-o"])
             .arg(&tmp)
             .arg(cand)
@@ -629,6 +714,13 @@ pub fn qp_open_url(url: String) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// 显示主窗口（启动时检测到更新后由前端调用：静默自启 --hidden 也能弹出更新提示）
+#[tauri::command]
+pub fn qp_show_main(app: AppHandle) -> Result<(), String> {
+    crate::wake_main(&app, true);
+    Ok(())
 }
 
 /// 显示"关于与升级"独立窗口（tauri.conf 静态声明，启动时已创建，屏幕居中）。

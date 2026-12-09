@@ -159,7 +159,7 @@ function downloadUpdate(){
   if(busy || !upd) return;
   if(!upd.assetUrl){
     toast('该版本未附带安装包，请前往发布页手动下载', true);
-    setTimeout(()=>qpI('qp_open_url',{url:'https://github.com/SealSkyA/QuickPast/releases'}).catch(()=>{}), 1200);
+    setTimeout(()=>qpI('qp_open_url',{url:(upd && upd.url) || 'https://github.com/SealSkyA/QuickPast/releases'}).catch(()=>{}), 1200);
     return;
   }
   busy = true; setBtn('下载中…', true); setProg(0);

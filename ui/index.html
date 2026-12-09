@@ -684,6 +684,25 @@ button:disabled{opacity:.45;box-shadow:none}
   </div>
 </div>
 
+<div class="modal" id="m-update">
+  <h4><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>发现新版本</h4>
+  <div class="mhint" id="updHint">检测到有新版本可用，是否立即更新？</div>
+  <div style="display:flex;align-items:baseline;gap:10px;margin:10px 2px 2px">
+    <b id="updLatest" style="font-size:20px;color:var(--acc);font-variant-numeric:tabular-nums">v0.0.0</b>
+    <span id="updCurrent" style="font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums">当前 v0.0.0</span>
+  </div>
+  <div id="updProgWrap" style="display:none;align-items:center;gap:8px;margin-top:10px">
+    <div style="flex:1;height:9px;border-radius:999px;background:var(--bg);box-shadow:var(--in);overflow:hidden">
+      <div id="updProgBar" style="height:100%;width:0%;background:var(--acc);border-radius:999px;transition:width .25s"></div>
+    </div>
+    <span id="updProgTxt" style="font-size:11.5px;color:var(--mut);min-width:44px;text-align:right;font-variant-numeric:tabular-nums">0%</span>
+  </div>
+  <div style="display:flex;gap:10px;margin-top:14px">
+    <button class="pri" style="flex:1" id="updGo" onclick="updGo()">立即更新</button>
+    <button style="flex:1" onclick="closeModal('m-update')">稍后</button>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -1634,6 +1653,93 @@ function closeModal(id){
   if(_zoomDismiss){ document.removeEventListener('click', _zoomDismiss, true); _zoomDismiss=null; }
 }
 let _t;
+/* ═══════ 启动自动检查更新 ═══════ */
+// 每次应用启动检测一次（Rust 端按 Gitea → GitHub 顺序尝试）；有新版则呼出主窗口并弹窗。
+let _updInfo = null, _updBusy = false;
+function updInvoke(cmd, args){
+  const T = window.__TAURI__;
+  if(T && T.invoke) return T.invoke(cmd, args||{});
+  return Promise.reject('no-tauri');
+}
+function updCheck(auto){
+  updInvoke('qp_check_update').then(r=>{
+    if(r && r.hasUpdate){
+      _updInfo = r;
+      const l = document.getElementById('updLatest');
+      const c = document.getElementById('updCurrent');
+      const h = document.getElementById('updHint');
+      if(l) l.textContent = 'v' + (r.latest || '');
+      if(c) c.textContent = '当前 v' + (r.current || '');
+      if(h) h.textContent = r.assetUrl
+        ? '检测到新版本，可立即下载并安装。'
+        : '新版本未附带安装包，将打开发布页手动下载。';
+      // 静默自启（--hidden）时也按要求弹出：先显式呼出主窗口
+      updInvoke('qp_show_main').catch(()=>{});
+      openModal('m-update');
+    } else if(!auto && r){
+      toast('当前已是最新版本 v' + (r.latest || r.current || ''));
+    }
+  }).catch(e=>{
+    if(!auto) toast('检查更新失败：' + (e || '网络异常'), true);
+  });
+}
+function updGo(){
+  if(_updBusy || !_updInfo) return;
+  const r = _updInfo;
+  if(!r.assetUrl){
+    updInvoke('qp_open_url', { url: r.url || 'https://github.com/SealSkyA/QuickPast/releases' }).catch(()=>{});
+    closeModal('m-update');
+    return;
+  }
+  _updBusy = true;
+  const btn = document.getElementById('updGo');
+  const wrap = document.getElementById('updProgWrap');
+  const bar = document.getElementById('updProgBar');
+  const txt = document.getElementById('updProgTxt');
+  if(btn){ btn.textContent = '下载中…'; btn.disabled = true; }
+  if(wrap) wrap.style.display = 'flex';
+  updInvoke('qp_download_update', { url: r.assetUrl, name: r.assetName, size: r.assetSize || 0 }).then(()=>{
+    const tm = setInterval(()=>{
+      updInvoke('qp_download_progress').then(p=>{
+        if(!p) return;
+        if(p.phase === 'done'){
+          clearInterval(tm); _updBusy = false;
+          if(bar) bar.style.width = '100%';
+          if(txt) txt.textContent = '100%';
+          if(btn){ btn.textContent = '正在启动安装…'; btn.disabled = true; }
+          updInvoke('qp_install_update', { path: p.path }).then(()=>{
+            closeModal('m-update');
+            toast('已启动安装向导');
+          }).catch(e=>{
+            _updBusy = false;
+            if(btn){ btn.textContent = '重新安装'; btn.disabled = false; }
+            toast('启动安装失败：' + (e || ''), true);
+          });
+        } else if(p.phase === 'error'){
+          clearInterval(tm); _updBusy = false;
+          if(btn){ btn.textContent = '重试下载'; btn.disabled = false; }
+          if(wrap) wrap.style.display = 'none';
+          toast('下载失败：' + (p.error || '网络异常'), true);
+        } else if(p.size > 0){
+          const f = Math.min(1, p.written / p.size);
+          if(bar) bar.style.width = Math.round(f * 100) + '%';
+          if(txt) txt.textContent = Math.round(f * 100) + '%';
+        }
+      }).catch(()=>{});
+    }, 400);
+  }).catch(e=>{
+    _updBusy = false;
+    if(btn){ btn.textContent = '重试下载'; btn.disabled = false; }
+    if(wrap) wrap.style.display = 'none';
+    toast('下载失败：' + (e || '网络异常'), true);
+  });
+}
+// Tauri 注入存在时序竞态：就绪后延迟 1.5s 检测一次，避免与启动初始化抢资源
+(function autoUpdateCheck(){
+  if(!(window.__TAURI__ && window.__TAURI__.invoke)){ setTimeout(autoUpdateCheck, 300); return; }
+  setTimeout(()=>{ if(typeof updCheck === 'function') updCheck(true); }, 1500);
+})();
+
 function toast(msg, err){
   const t=document.getElementById('toast'); t.textContent=msg; t.classList.toggle('err',!!err);
   t.classList.add('show'); clearTimeout(_t); _t=setTimeout(()=>t.classList.remove('show'),2400);
