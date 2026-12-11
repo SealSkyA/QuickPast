@@ -11,6 +11,9 @@ on:
     branches: [main]
     tags: ['v*']
 
+permissions:
+  contents: write
+
 jobs:
   check:
     runs-on: windows-latest
@@ -75,8 +78,9 @@ jobs:
           name: quickcopy-win-x64
           path: dist/
 
-      - name: 挂到 Release（仅正式 tag）
+      - name: 挂到 Release（仅正式 tag，先建草稿）
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: dist/*.exe
