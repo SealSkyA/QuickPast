@@ -559,8 +559,8 @@ button:disabled{opacity:.45;box-shadow:none}
     </div>
     <div class="setwrap">
       <div class="set on" id="set-quick">
-        <div class="row"><div class="lbl"><b>文字数量上限</b><span>文字历史最多保留的条数，超出删最早</span></div><div class="ctl"><input type="number" id="textLimitSel" value="200" min="50" max="2000"></div></div>
         <div class="row"><div class="lbl"><b>呼出快捷键</b><span>点击输入框后按下新的组合键录制</span></div><div class="ctl"><input type="text" id="hotkeyInput" value="Ctrl+Alt+Z" placeholder="点击后按组合键" onfocus="hotkeyFocus(this)" onkeydown="hotkeyKeydown(event)" onblur="hotkeyBlur()" style="width:132px;text-align:center;font-family:ui-monospace,monospace"></div></div>
+        <div class="row"><div class="lbl"><b>文字数量上限</b><span>文字历史最多保留的条数，超出删最早</span></div><div class="ctl"><input type="number" id="textLimitSel" value="200" min="50" max="2000"></div></div>
         <div class="row"><div class="lbl"><b>图片数量上限</b><span>图片历史最多保留的条数，超出删最早</span></div><div class="ctl"><input type="number" id="imgLimitSel" value="200" min="20" max="1000"></div></div>
         <div class="row"><div class="lbl"><b>文件数量上限</b><span>文件历史最多保留的条数，超出删最早</span></div><div class="ctl"><input type="number" id="fileLimitSel" value="100" min="20" max="1000"></div></div>
         <div class="row"><div class="lbl"><b>单击行为</b><span>点击历史卡片后的动作；「复制并粘贴」会隐藏窗口并粘到呼出前的光标位置</span></div><div class="ctl"><select id="clickBehaviorSel" onchange="clickBehaviorChange()"><option value="paste">复制并粘贴</option><option value="copy">仅复制至剪切板</option></select></div></div>
