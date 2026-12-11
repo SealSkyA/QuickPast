@@ -40,9 +40,10 @@ body{
   -webkit-font-smoothing:antialiased; min-height:100vh;
   overflow:hidden;
 }
-.wrap{max-width:none;margin:0;min-height:100vh;transition:filter .18s ease}
-/* 呼出主界面时高斯模糊：加类瞬间生效，鼠标移入后平滑恢复 */
-body.summon-blur .wrap{filter:blur(7px);transition:none}
+.wrap{max-width:none;margin:0;min-height:100vh}
+/* 呼出主界面时高斯模糊：只作用于主界面，设置页/关于页不模糊；鼠标移入后平滑恢复 */
+#win-main{transition:filter .18s ease}
+body.summon-blur #win-main{filter:blur(7px);transition:none}
 
 /* ── 图标 ── */
 .ico{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;
@@ -567,7 +568,7 @@ button:disabled{opacity:.45;box-shadow:none}
         <div class="row"><div class="lbl"><b>文件数量上限</b><span>文件历史最多保留的条数，超出删最早</span></div><div class="ctl"><input type="number" id="fileLimitSel" value="100" min="20" max="1000"></div></div>
         <div class="row"><div class="lbl"><b>单击行为</b><span>点击历史卡片后的动作；「复制并粘贴」会隐藏窗口并粘到呼出前的光标位置</span></div><div class="ctl"><select id="clickBehaviorSel" onchange="clickBehaviorChange()"><option value="paste">复制并粘贴</option><option value="copy">仅复制至剪切板</option></select></div></div>
         <div class="row"><div class="lbl"><b>默认分类</b><span>启动时定位到该分类（默认全部）</span></div><div class="ctl"><select id="defCatSel"><option value="all">全部</option><option value="text">文字</option><option value="img">图片</option><option value="file">文件</option><option value="fav">收藏</option><option value="note">便签</option></select></div></div>
-        <div class="row"><div class="lbl"><b>高斯模糊</b><span>呼出主界面时整窗模糊，鼠标移入后恢复清晰（默认开启）</span></div><div class="ctl"><label class="sw"><input type="checkbox" id="blurSw" checked onchange="blurChange()"><i></i></label></div></div>
+        <div class="row"><div class="lbl"><b>高斯模糊</b><span>呼出主界面时模糊，鼠标移入恢复清晰（设置/关于页不模糊，默认开启）</span></div><div class="ctl"><label class="sw"><input type="checkbox" id="blurSw" checked onchange="blurChange()"><i></i></label></div></div>
         <div class="row"><div class="lbl"><b>页面字号</b><span>界面文字大小（12 – 20）</span></div><div class="ctl"><input type="number" id="fontSizeSel" value="14" min="12" max="20"></div></div>
         <div class="row"><div class="lbl"><b>开机自启</b><span>登录 Windows 后自动启动；静默=仅托盘常驻，前台=弹出主界面</span></div>
           <div class="ctl"><select id="bootSel" onchange="bootChange()">
@@ -1982,10 +1983,10 @@ renderList(); renderDevs(); loadFav();
   let blurOn = true, pointerInside = false, summonAt = 0;
   const setSummonBlur = on => document.body.classList.toggle('summon-blur', !!on);
   /* 呼出必模糊：不依赖指针状态。窗口 show 时的杂散事件可能先于 / 紧随 focus，
-     故鼠标解除需等 250ms，避免呼出瞬间被误解除。 */
+     故鼠标解除需等 100ms，避免呼出瞬间被误解除。 */
   const summonBlur = () => { if (!blurOn) return; summonAt = Date.now(); setSummonBlur(true); };
   const unblurByPointer = () => {
-    if (Date.now() - summonAt < 250) return;
+    if (Date.now() - summonAt < 100) return;
     setSummonBlur(false);
   };
   window.blurChange = function () {
