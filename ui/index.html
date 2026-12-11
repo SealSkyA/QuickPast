@@ -1979,9 +1979,15 @@ renderList(); renderDevs(); loadFav();
     if (typeof toast === 'function') toast(v === 'paste' ? '单击将自动粘贴到呼出前光标位置' : '单击仅复制到剪贴板');
   };
   /* —— 高斯模糊：呼出主界面时整窗模糊，鼠标移入后恢复清晰（默认开启） —— */
-  let blurOn = true, pointerInside = false;
+  let blurOn = true, pointerInside = false, summonAt = 0;
   const setSummonBlur = on => document.body.classList.toggle('summon-blur', !!on);
-  const summonBlur = () => { if (blurOn && !pointerInside) setSummonBlur(true); };
+  /* 呼出必模糊：不依赖指针状态。窗口 show 时的杂散事件可能先于 / 紧随 focus，
+     故鼠标解除需等 250ms，避免呼出瞬间被误解除。 */
+  const summonBlur = () => { if (!blurOn) return; summonAt = Date.now(); setSummonBlur(true); };
+  const unblurByPointer = () => {
+    if (Date.now() - summonAt < 250) return;
+    setSummonBlur(false);
+  };
   window.blurChange = function () {
     const el = document.getElementById('blurSw');
     blurOn = !!(el && el.checked);
@@ -1997,14 +2003,12 @@ renderList(); renderDevs(); loadFav();
     }
   }).catch(() => {});
   listen('tauri://focus', summonBlur);
-  listen('tauri://blur', () => { pointerInside = false; setSummonBlur(false); });
+  listen('tauri://blur', () => { pointerInside = false; });
   window.addEventListener('focus', summonBlur);
-  window.addEventListener('blur', () => { pointerInside = false; setSummonBlur(false); });
-  document.documentElement.addEventListener('mouseenter', () => { pointerInside = true; setSummonBlur(false); });
+  window.addEventListener('blur', () => { pointerInside = false; });
+  document.documentElement.addEventListener('mouseenter', () => { pointerInside = true; unblurByPointer(); });
   document.documentElement.addEventListener('mouseleave', () => { pointerInside = false; });
-  window.addEventListener('mousemove', () => {
-    if (!pointerInside) { pointerInside = true; setSummonBlur(false); }
-  });
+  window.addEventListener('mousemove', () => { pointerInside = true; unblurByPointer(); });
   /* 启动时窗口可能已直接显示（非 --hidden），补一次可用态检测 */
   setTimeout(() => { if (document.hasFocus()) summonBlur(); }, 800);
   /* —— 页面字号：启动时应用 —— */
