@@ -40,7 +40,9 @@ body{
   -webkit-font-smoothing:antialiased; min-height:100vh;
   overflow:hidden;
 }
-.wrap{max-width:none;margin:0;min-height:100vh}
+.wrap{max-width:none;margin:0;min-height:100vh;transition:filter .18s ease}
+/* 呼出主界面时高斯模糊：加类瞬间生效，鼠标移入后平滑恢复 */
+body.summon-blur .wrap{filter:blur(7px);transition:none}
 
 /* ── 图标 ── */
 .ico{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;
@@ -565,6 +567,7 @@ button:disabled{opacity:.45;box-shadow:none}
         <div class="row"><div class="lbl"><b>文件数量上限</b><span>文件历史最多保留的条数，超出删最早</span></div><div class="ctl"><input type="number" id="fileLimitSel" value="100" min="20" max="1000"></div></div>
         <div class="row"><div class="lbl"><b>单击行为</b><span>点击历史卡片后的动作；「复制并粘贴」会隐藏窗口并粘到呼出前的光标位置</span></div><div class="ctl"><select id="clickBehaviorSel" onchange="clickBehaviorChange()"><option value="paste">复制并粘贴</option><option value="copy">仅复制至剪切板</option></select></div></div>
         <div class="row"><div class="lbl"><b>默认分类</b><span>启动时定位到该分类（默认全部）</span></div><div class="ctl"><select id="defCatSel"><option value="all">全部</option><option value="text">文字</option><option value="img">图片</option><option value="file">文件</option><option value="fav">收藏</option><option value="note">便签</option></select></div></div>
+        <div class="row"><div class="lbl"><b>高斯模糊</b><span>呼出主界面时整窗模糊，鼠标移入后恢复清晰（默认开启）</span></div><div class="ctl"><label class="sw"><input type="checkbox" id="blurSw" checked onchange="blurChange()"><i></i></label></div></div>
         <div class="row"><div class="lbl"><b>页面字号</b><span>界面文字大小（12 – 20）</span></div><div class="ctl"><input type="number" id="fontSizeSel" value="14" min="12" max="20"></div></div>
         <div class="row"><div class="lbl"><b>开机自启</b><span>登录 Windows 后自动启动；静默=仅托盘常驻，前台=弹出主界面</span></div>
           <div class="ctl"><select id="bootSel" onchange="bootChange()">
@@ -1975,6 +1978,35 @@ renderList(); renderDevs(); loadFav();
     T.invoke('set_setting', { key: 'clickBehavior', value: v }).catch(() => {});
     if (typeof toast === 'function') toast(v === 'paste' ? '单击将自动粘贴到呼出前光标位置' : '单击仅复制到剪贴板');
   };
+  /* —— 高斯模糊：呼出主界面时整窗模糊，鼠标移入后恢复清晰（默认开启） —— */
+  let blurOn = true, pointerInside = false;
+  const setSummonBlur = on => document.body.classList.toggle('summon-blur', !!on);
+  const summonBlur = () => { if (blurOn && !pointerInside) setSummonBlur(true); };
+  window.blurChange = function () {
+    const el = document.getElementById('blurSw');
+    blurOn = !!(el && el.checked);
+    T.invoke('set_setting', { key: 'blurOn', value: blurOn }).catch(() => {});
+    if (!blurOn) setSummonBlur(false);
+    if (typeof toast === 'function') toast(blurOn ? '已开启高斯模糊：呼出时模糊，鼠标移入恢复' : '已关闭高斯模糊');
+  };
+  T.invoke('get_setting', { key: 'blurOn' }).then(v => {
+    if (typeof v === 'boolean') {
+      blurOn = v;
+      const el = document.getElementById('blurSw'); if (el) el.checked = v;
+      if (!v) setSummonBlur(false);
+    }
+  }).catch(() => {});
+  listen('tauri://focus', summonBlur);
+  listen('tauri://blur', () => { pointerInside = false; setSummonBlur(false); });
+  window.addEventListener('focus', summonBlur);
+  window.addEventListener('blur', () => { pointerInside = false; setSummonBlur(false); });
+  document.documentElement.addEventListener('mouseenter', () => { pointerInside = true; setSummonBlur(false); });
+  document.documentElement.addEventListener('mouseleave', () => { pointerInside = false; });
+  window.addEventListener('mousemove', () => {
+    if (!pointerInside) { pointerInside = true; setSummonBlur(false); }
+  });
+  /* 启动时窗口可能已直接显示（非 --hidden），补一次可用态检测 */
+  setTimeout(() => { if (document.hasFocus()) summonBlur(); }, 800);
   /* —— 页面字号：启动时应用 —— */
   T.invoke('get_setting', { key: 'fontSize' }).then(v => {
     if (typeof applyFontSize === 'function') applyFontSize(typeof v === 'number' ? v : 14);
