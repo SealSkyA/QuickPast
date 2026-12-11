@@ -32,7 +32,8 @@ body{
 .iconbtn svg{width:15px;height:15px}
 .iconbtn.close:hover{color:var(--err)}
 /* 内容 */
-.body{margin:0 16px;flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto}
+.body{margin:0 16px;flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:none}
+.body::-webkit-scrollbar{width:0;height:0;display:none}
 .aw-app{font-size:21px;font-weight:800;color:var(--fg);margin:2px 0 10px;letter-spacing:.3px}
 .aw-line{font-size:13.5px;color:var(--fg);margin:5px 0}
 .aw-line b{color:var(--acc);font-weight:700}
@@ -40,7 +41,8 @@ body{
 .aw-t2::after{content:'';flex:1;height:1px;background:var(--line)}
 .aw-log{width:100%;box-sizing:border-box;flex:1;min-height:150px;resize:none;border:none;
   border-radius:12px;background:var(--bg);box-shadow:var(--in);padding:11px 13px;
-  font-size:12.5px;color:var(--fg);line-height:1.75;outline:none;overflow:auto;-webkit-user-select:text;user-select:text}
+  font-size:12.5px;color:var(--fg);line-height:1.75;outline:none;overflow:auto;scrollbar-width:none;-webkit-user-select:text;user-select:text}
+.aw-log::-webkit-scrollbar{width:0;height:0;display:none}
 /* 底栏 */
 .foot{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px 14px;flex:none}
 button{height:34px;padding:0 18px;border:none;border-radius:12px;font-size:13px;font-weight:600;
@@ -110,7 +112,10 @@ qpI('about_info').then(info=>{
   const v = document.getElementById('awVer'); if(v && info) v.textContent = info.version || '';
   const log = document.getElementById('awLog');
   if(log && info && Array.isArray(info.changelog)){
-    log.value = info.changelog.map(c => 'v'+(c.v||'')+'    '+(c.log||'')).join('\n');
+    // 升级记录只展示当前版本；历史版本不在界面展示
+    const cur = String(info.version || '');
+    const item = info.changelog.find(c => String(c.v || '') === cur);
+    log.value = item ? ('v'+(item.v||'')+'    '+(item.log||'')) : '';
   }
 }).catch(()=>{});
 // 在线更新：GitHub Releases API 校验（Rust 网络栈，不弹终端框）；有新版可在线下载安装包
