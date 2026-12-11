@@ -44,7 +44,11 @@ jobs:
       - name: 汇总产物
         run: |
           mkdir -p dist
-          cp src-tauri/target/release/bundle/deb/*.deb dist/
+          for f in src-tauri/target/release/bundle/deb/*.deb; do
+            ver=$(basename "$f" | sed -E 's/^[^_]+_([^_]+)_arm64\.deb$/\1/')
+            cp "$f" "dist/QuickCopy_${ver}_arm64.deb"
+          done
+          ls -la dist/
 
       - uses: actions/upload-artifact@v4
         with:
