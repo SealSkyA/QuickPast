@@ -1993,6 +1993,7 @@ renderList(); renderDevs(); loadFav();
     blurOn = !!(el && el.checked);
     T.invoke('set_setting', { key: 'blurOn', value: blurOn }).catch(() => {});
     if (!blurOn) setSummonBlur(false);
+    else if (!pointerInside) setSummonBlur(true);
     if (typeof toast === 'function') toast(blurOn ? '已开启高斯模糊：呼出时模糊，鼠标移入恢复' : '已关闭高斯模糊');
   };
   T.invoke('get_setting', { key: 'blurOn' }).then(v => {
@@ -2007,7 +2008,11 @@ renderList(); renderDevs(); loadFav();
   window.addEventListener('focus', summonBlur);
   window.addEventListener('blur', () => { pointerInside = false; });
   document.documentElement.addEventListener('mouseenter', () => { pointerInside = true; unblurByPointer(); });
-  document.documentElement.addEventListener('mouseleave', () => { pointerInside = false; });
+  document.documentElement.addEventListener('mouseleave', () => {
+    pointerInside = false;
+    /* 鼠标离开窗口后恢复模糊：模糊应始终在“指针不在窗口内”时生效，而非仅呼出一次 */
+    if (blurOn) setSummonBlur(true);
+  });
   window.addEventListener('mousemove', () => { pointerInside = true; unblurByPointer(); });
   /* 启动时窗口可能已直接显示（非 --hidden），补一次可用态检测 */
   setTimeout(() => { if (document.hasFocus()) summonBlur(); }, 800);
