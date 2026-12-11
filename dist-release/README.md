@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | 1 | `QuickCopy_0.3.2_x64-setup.exe` | Windows x64 安装包（NSIS） | 5,935,059 B | `fe55a4b2efaac91dc77ee10ebded6e7b8216bb4832cd5fb5c2b2b95a137bbabb` |
 | 2 | `QuickCopy_0.3.2.apk` | Android 安装包（Flutter release） | 55,585,707 B | `b335d17519d4ab06831c6690fb7b459837880ac03457cba9247afee9a9067505` |
-| 3 | `QuickCopy_0.3.2_arm64.deb` | Linux arm64（麒麟/UOS） | CI 构建，未入库 | 见 CI 产物 |
+| 3 | `QuickCopy_0.3.2_arm64.deb` | Linux arm64（麒麟/UOS） | 3,686,190 B | `08cf9e63b4e2d1a6527f1677316986f6b55f9e157bd6839518e91c025465597c`（CI 构建） |
 
 - PC 安装包内含最新 UI（`npx tauri build --features custom-protocol` 内嵌），可直接安装使用。
 - 上一版本 `0.3.1`、`0.3.0` 的 exe/apk 仍保留在本目录（最近 3 个版本策略）。
