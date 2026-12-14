@@ -134,6 +134,15 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
   overflow:hidden;text-overflow:ellipsis;word-break:break-all;height:1.3em}
 .qcard .cs{font-size:11px;color:var(--mut);margin-top:2px;font-variant-numeric:tabular-nums;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 文字条目溢出：悬停显示全文的浮层（新拟物：同底色 + 凸起双层阴影） */
+#textTip{position:fixed;z-index:130;left:0;top:0;max-width:min(460px,88vw);max-height:58vh;
+  overflow:auto;background:var(--card);color:var(--fg);font-size:12.5px;line-height:1.55;
+  padding:10px 12px;border-radius:12px;box-shadow:var(--up);white-space:pre-wrap;
+  word-break:break-word;pointer-events:none;opacity:0;transform:translateY(4px);
+  transition:opacity .12s ease,transform .12s ease;scrollbar-width:thin}
+#textTip.show{opacity:1;transform:none;pointer-events:auto}
+#textTip::-webkit-scrollbar{width:8px}
+#textTip::-webkit-scrollbar-thumb{border-radius:8px;background:var(--lt);box-shadow:var(--in-sm)}
 .qcard .co{flex:none;width:58px;display:flex;align-items:center;justify-content:flex-end;
   gap:2px;color:var(--mut)}
 .qcard .co .star{width:24px;height:24px;border-radius:8px;display:flex;align-items:center;
@@ -688,6 +697,8 @@ button:disabled{opacity:.45;box-shadow:none}
   </div>
 </div>
 
+<div id="textTip" role="tooltip" aria-hidden="true"></div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -900,7 +911,60 @@ function filterData(){
   });
   return list;
 }
+/* 文字条目内容溢出时，悬停显示全文（新拟物浮层；仅文字类别） */
+let _tipShowTmr = null, _tipHideTmr = null, _tipFor = null;
+function hideTextTip(){
+  clearTimeout(_tipShowTmr); clearTimeout(_tipHideTmr);
+  _tipFor = null;
+  const t = document.getElementById('textTip');
+  if(t){ t.classList.remove('show'); t.setAttribute('aria-hidden','true'); }
+}
+function showTextTip(ct){
+  const t = document.getElementById('textTip');
+  if(!t) return;
+  t.textContent = ct.textContent || '';
+  t.setAttribute('aria-hidden','false');
+  // 先定位到视口内，再量尺寸并按视口夹取（下方放不下则翻到卡片上方）
+  t.style.left = '0px'; t.style.top = '0px'; t.classList.add('show');
+  const r = ct.getBoundingClientRect(), tw = t.offsetWidth, th = t.offsetHeight;
+  const left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - tw - 8));
+  let top = r.bottom + 6;
+  if(top + th > window.innerHeight - 8) top = Math.max(8, r.top - th - 6);
+  t.style.left = left + 'px'; t.style.top = top + 'px';
+}
+function textTipOverflows(ct){
+  return ct.scrollHeight > ct.clientHeight + 1 || ct.scrollWidth > ct.clientWidth + 1;
+}
+(function bindTextTip(){
+  const list = document.getElementById('cardlist');
+  if(!list) return;
+  list.addEventListener('mouseover', e=>{
+    const ct = e.target.closest && e.target.closest('.qcard.text .cbody .ct');
+    if(!ct) return;
+    if(!textTipOverflows(ct)){ hideTextTip(); return; }
+    clearTimeout(_tipHideTmr); clearTimeout(_tipShowTmr);
+    _tipFor = ct;
+    _tipShowTmr = setTimeout(()=>{ if(_tipFor === ct) showTextTip(ct); }, 260);
+  });
+  list.addEventListener('mouseout', e=>{
+    const ct = e.target.closest && e.target.closest('.qcard.text .cbody .ct');
+    if(!ct) return;
+    if(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#textTip')) return;
+    _tipFor = null; clearTimeout(_tipShowTmr);
+    _tipHideTmr = setTimeout(hideTextTip, 120);
+  });
+  const tip = document.getElementById('textTip');
+  if(tip){
+    tip.addEventListener('mouseenter', ()=>{ clearTimeout(_tipHideTmr); });
+    tip.addEventListener('mouseleave', ()=>{ _tipHideTmr = setTimeout(hideTextTip, 120); });
+  }
+  list.addEventListener('scroll', hideTextTip, true);
+  document.addEventListener('click', hideTextTip, true);
+  window.addEventListener('blur', hideTextTip);
+  document.addEventListener('visibilitychange', ()=>{ if(document.hidden) hideTextTip(); });
+})();
 function renderList(){
+  hideTextTip();
   const list = filterData();
   const box = document.getElementById('cardlist');
   if(!list.length){ box.innerHTML='<div class="list-empty">空空如也 — 复制任意内容后会自动出现在这里</div>'; return; }
@@ -908,7 +972,7 @@ function renderList(){
   list.forEach((d,i)=>{
     const starOn = d.fav ? 'on':'';
     const seqNo = list.length - i; // 类别内倒序连续编号：最新=条数，最旧=1
-    html += '<div class="qcard'+(editMode?' edit':'')+(d.cat==='note'?' note':'')+'" data-id="'+d.id+'" oncontextmenu="event.preventDefault();openCardMenu(event,'+d.id+')">'
+    html += '<div class="qcard'+(editMode?' edit':'')+(d.cat==='note'?' note':'')+(d.cat==='text'?' text':'')+'" data-id="'+d.id+'" oncontextmenu="event.preventDefault();openCardMenu(event,'+d.id+')">'
       + (editMode ? '<label class="chk"><input type="checkbox" '+(picked.includes(d.id)?'checked':'')+' onchange="togglePick('+d.id+')"><i></i></label>' : '')
       + cardIcon(d)
       + cardBody(d)
