@@ -1,6 +1,6 @@
 [package]
 name = "quickpaste"
-version = "0.3.3"
+version = "0.3.4"
 description = "QuickCopy —— 局域网剪贴板历史与文件互传"
 edition = "2021"
 rust-version = "1.77"
@@ -47,3 +47,11 @@ dirs = "5"
 # 预留（S 阶段按需启用）：在线更新等扩展
 # tauri-plugin-updater = "2"
 # 在线更新走系统 curl（静默子进程），ureq 仅用于局域网明文 HTTP，不启用 TLS
+
+# Windows 剪贴板私有格式读写（企业微信表情回放，见 src/wxclip.rs）
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+] }

@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "quickpaste"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2798,6 +2798,7 @@ dependencies = [
  "tiny_http",
  "ureq",
  "uuid",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

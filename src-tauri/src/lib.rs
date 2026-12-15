@@ -7,6 +7,7 @@ pub mod net;
 pub mod paths;
 pub mod settings;
 pub mod single;
+pub mod wxclip;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};

@@ -1122,7 +1122,7 @@ function copyOne(id){
   const markAndHide=()=>{ qpInvoke('history_mark_last',{id}).catch(()=>{}); hideAfter(); };
   if(d.cat==='img'){ qpInvoke('clipboard_set_img',{id}).then(markAndHide).catch(()=>toast('复制失败')); }
   else if(d.cat==='file'){ qpInvoke('clipboard_set_files',{id}).then(markAndHide).catch(()=>toast('复制失败')); }
-  else { qpInvoke('clipboard_set_text',{text:d.body||''}).then(markAndHide).catch(()=>toast('复制失败')); }
+  else { qpInvoke('clipboard_set_text',{text:d.body||'', id}).then(markAndHide).catch(()=>toast('复制失败')); }
   closeAllPopup();
 }
 function cardMenuAction(id, act){

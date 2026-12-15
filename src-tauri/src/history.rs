@@ -63,6 +63,7 @@ pub fn prune_by_limits(app: &AppHandle) -> Vec<u64> {
             "text" => {
                 let _ = std::fs::remove_file(text_dir(&app).join(format!("{id}.txt")));
                 let _ = std::fs::remove_file(text_dir(&app).join(format!("{id}.html")));
+                let _ = std::fs::remove_file(text_dir(&app).join(format!("{id}.wxclip")));
             }
             "img" => {
                 let _ = std::fs::remove_file(img_dir(&app).join(format!("{id}.png")));
@@ -115,6 +116,8 @@ pub enum ClipKey {
     Img(Vec<u8>), // 原始图片字节指纹
     Files(Vec<String>),
 }
+
+type Found = (ClipKey, Item, Option<clipboard_rs::RustImageData>, Option<String>);
 
 pub struct History {
     pub items: Mutex<Vec<Item>>,
@@ -212,6 +215,7 @@ pub fn prune_dups(app: &AppHandle) {
     for rid in &removed {
         let _ = std::fs::remove_file(text_dir(&app).join(format!("{rid}.txt")));
         let _ = std::fs::remove_file(text_dir(&app).join(format!("{rid}.html")));
+        let _ = std::fs::remove_file(text_dir(&app).join(format!("{rid}.wxclip")));
         let _ = std::fs::remove_file(img_dir(&app).join(format!("{rid}.png")));
         let _ = std::fs::remove_dir_all(file_dir(&app).join(format!("{rid}")));
     }
@@ -320,6 +324,25 @@ fn next_id(items: &[Item]) -> u64 {
 /// 串行化所有剪贴板读写可避免命令卡死。
 pub static CLIP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// 本次剪贴板变化抓到的企业微信/微信表情私有格式（仅在识别到纯表情码时写入，
+/// 由 store_found 存入 text/{id}.wxclip，点击历史时回放）。
+static PENDING_WX: std::sync::Mutex<Option<Vec<crate::wxclip::Fmt>>> =
+    std::sync::Mutex::new(None);
+
+/// 取得并清空待存的表情私有格式。
+fn take_pending_wx() -> Option<Vec<crate::wxclip::Fmt>> {
+    PENDING_WX.lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
+/// 把待存的表情私有格式写到 text/{id}.wxclip。
+fn save_pending_wx(app: &AppHandle, id: u64) {
+    if let Some(fmts) = take_pending_wx() {
+        if !fmts.is_empty() {
+            let _ = crate::wxclip::save(&text_dir(app).join(format!("{id}.wxclip")), &fmts);
+        }
+    }
+}
+
 /// 敏感内容过滤：设置页「过滤规则」为逗号/空白分隔的关键词（如 密码,账号,银行卡）。
 /// 不区分大小写的子串模糊匹配：文本查正文，文件/图片查名称；命中则不写入历史。
 fn hits_filter(app: &AppHandle, it: &Item) -> bool {
@@ -352,7 +375,7 @@ fn hits_filter(app: &AppHandle, it: &Item) -> bool {
 }
 
 pub fn spawn_watcher(app: AppHandle) {
-    let mut last: Option<ClipKey> = None;
+    let mut last: Option<Vec<ClipKey>> = None;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(800));
         // 锁必须在创建 ClipboardContext 之前获取（new() 内部即 OpenClipboard）
@@ -361,130 +384,155 @@ pub fn spawn_watcher(app: AppHandle) {
             Ok(c) => c,
             Err(_) => continue,
         };
-        let found = poll_once(&ctx);
+        let found = poll_items(&ctx);
         drop(_g); // 读剪贴板即释放，后续磁盘写入不占锁
-        let Some((key, mut it, img, html)) = found else { continue };
-        if last.as_ref() == Some(&key) {
-            continue; // 内容未变化，去重
-        }
-        last = Some(key.clone());
-        // 敏感内容过滤：命中「过滤规则」关键词时不入库、不推送（复制/剪切同样生效）
-        if hits_filter(&app, &it) {
+        if found.is_empty() {
             continue;
         }
-        // 用户从历史列表点击复制的内容：不新增、不移动、不去重（列表与序号保持不变）
-        {
-            let st = app.state::<crate::AppState>();
-            if st.last_copied.lock().unwrap().as_ref() == Some(&key) {
-                continue;
-            }
+        let keys: Vec<ClipKey> = found.iter().map(|f| f.0.clone()).collect();
+        if last.as_ref() == Some(&keys) {
+            continue; // 内容未变化，去重
         }
-        // 历史去重：已存在相同内容 → 不新增，仅更新时间并移到顶部，
-        // 同时清理同内容的其他重复项（只保留最新这条）
-        {
-            let st = app.state::<History>();
-            let mut items = st.items.lock().unwrap();
-            // 图片按内容哈希（RGBA sha256）去重：同一张图（像素一致）不重复记录
-            let img_sha = match &key {
-                ClipKey::Img(raw) => Some(rgba_sha256(raw)),
-                _ => None,
-            };
-            let same = |x: &Item| match &key {
-                ClipKey::Text(t) => x.cat == "text" && x.body.as_deref().map(|b| b.trim()) == Some(t.trim()),
-                ClipKey::Files(fs) => x.cat == "file" && x.path.as_deref() == Some(&fs.join("|")),
-                ClipKey::Img(_) => img_sha.is_some() && x.cat == "img" && x.sha.as_deref().is_some() && x.sha == img_sha,
-            };
-            if let Some(pos) = items.iter().position(&same) {
-                let mut dup = items.remove(pos);
-                dup.dt = now_iso();
-                let mut removed = Vec::new();
-                items.retain(|x| {
-                    if same(x) && x.id != dup.id {
-                        removed.push(x.id);
-                        return false;
-                    }
-                    true
-                });
-                // 保持原位置：复制已存在的条目不再置顶，仅更新时间并打上"上次复制"标记
-                let ins = pos.min(items.len());
-                items.insert(ins, dup.clone());
-                drop(items);
-                for rid in &removed {
-                    let _ = std::fs::remove_file(text_dir(&app).join(format!("{rid}.txt")));
-                    let _ = std::fs::remove_file(text_dir(&app).join(format!("{rid}.html")));
-                    let _ = std::fs::remove_file(img_dir(&app).join(format!("{rid}.png")));
-                }
-                save_items(&app, &st.items.lock().unwrap());
-                mark_last_copy(&app, dup.id);
-                let _ = app.emit_all(
-                    "qp:clip",
-                    serde_json::json!({ "item": dup, "removed": removed }),
-                );
-                continue;
-            }
+        last = Some(keys);
+        // 多图（如企业微信多选表情）倒序处理，使剪贴板中第一张最终排在列表最上方
+        for (key, it, img, html) in found.into_iter().rev() {
+            store_found(&app, key, it, img, html);
         }
-        it.dt = now_iso();
+    });
+}
+
+/// 入库一条剪贴板内容（去重、过滤、落盘、通知前端）。
+fn store_found(
+    app: &AppHandle,
+    key: ClipKey,
+    mut it: Item,
+    img: Option<clipboard_rs::RustImageData>,
+    html: Option<String>,
+) {
+    // 敏感内容过滤：命中「过滤规则」关键词时不入库、不推送（复制/剪切同样生效）
+    if hits_filter(app, &it) {
+        return;
+    }
+    // 用户从历史列表点击复制的内容：不新增、不移动、不去重（列表与序号保持不变）
+    {
+        let st = app.state::<crate::AppState>();
+        if st.last_copied.lock().unwrap().as_ref() == Some(&key) {
+            return;
+        }
+    }
+    // 历史去重：已存在相同内容 → 不新增，仅更新时间并移到顶部，
+    // 同时清理同内容的其他重复项（只保留最新这条）
+    {
         let st = app.state::<History>();
         let mut items = st.items.lock().unwrap();
-        it.id = next_id(&items);
-        items.insert(0, it);
-        items.truncate(LIMIT);
-        // 内容按类别落盘到各自文件夹
-        match items[0].cat.as_str() {
-            "text" | "note" => {
-                if let Some(b) = items[0].body.clone() {
-                    write_text(&app, items[0].id, &b);
+        // 图片按内容哈希（RGBA sha256）去重：同一张图（像素一致）不重复记录
+        let img_sha = match &key {
+            ClipKey::Img(raw) => Some(rgba_sha256(raw)),
+            _ => None,
+        };
+        let same = |x: &Item| match &key {
+            ClipKey::Text(t) => x.cat == "text" && x.body.as_deref().map(|b| b.trim()) == Some(t.trim()),
+            ClipKey::Files(fs) => x.cat == "file" && x.path.as_deref() == Some(&fs.join("|")),
+            ClipKey::Img(_) => img_sha.is_some() && x.cat == "img" && x.sha.as_deref().is_some() && x.sha == img_sha,
+        };
+        if let Some(pos) = items.iter().position(&same) {
+            let mut dup = items.remove(pos);
+            dup.dt = now_iso();
+            let mut removed = Vec::new();
+            items.retain(|x| {
+                if same(x) && x.id != dup.id {
+                    removed.push(x.id);
+                    return false;
                 }
-                // 富文本（HTML）：同目录另存 .html，供"复制格式"回放
-                if let Some(h) = html {
-                    let _ = std::fs::create_dir_all(text_dir(&app));
-                    let _ = std::fs::write(text_dir(&app).join(format!("{}.html", items[0].id)), h);
-                    items[0].has_rich = Some(true);
-                }
+                true
+            });
+            // 保持原位置：复制已存在的条目不再置顶，仅更新时间并打上"上次复制"标记
+            let ins = pos.min(items.len());
+            items.insert(ins, dup.clone());
+            // 同一表情再次复制：更新可回放的私有格式
+            if dup.cat == "text" {
+                save_pending_wx(app, dup.id);
             }
-            "file" => {
-                let srcs: Vec<String> = items[0]
-                    .path
-                    .clone()
-                    .unwrap_or_default()
-                    .split('|')
-                    .map(|s| s.to_string())
-                    .collect();
-                items[0].path = Some(snapshot_files(&app, items[0].id, &srcs));
+            drop(items);
+            for rid in &removed {
+                let _ = std::fs::remove_file(text_dir(app).join(format!("{rid}.txt")));
+                let _ = std::fs::remove_file(text_dir(app).join(format!("{rid}.html")));
+                let _ = std::fs::remove_file(img_dir(app).join(format!("{rid}.png")));
             }
-            "img" => {
-                if let Some(img) = img {
-                    if let Err(e) = persist_img(&app, items[0].id, &img) {
-                        // 微信等来源的位图变体：save_to_path 可能失败，
-                        // 降级用 RGBA8 手工重编码（保证缩略图/粘贴可用）
-                        eprintln!("img save failed: {e}, fallback rgba8");
-                        fallback_persist_img(&app, items[0].id, &img);
-                    }
-                } else if let Some(p) = items[0].path.clone() {
-                    // 图片文件条目（剪贴板无位图）：从原路径读取快照，保证缩略图/预览可用
-                    if let Ok(im) = image::open(&p) {
-                        let d = img_dir(&app);
-                        let _ = std::fs::create_dir_all(&d);
-                        if let Err(e) = im.save(d.join(format!("{}.png", items[0].id))) {
-                            eprintln!("img file snapshot failed: {e}");
-                        }
-                    }
-                }
-            }
-            _ => {}
+            save_items(app, &st.items.lock().unwrap());
+            mark_last_copy(app, dup.id);
+            let _ = app.emit_all(
+                "qp:clip",
+                serde_json::json!({ "item": dup, "removed": removed }),
+            );
+            return;
         }
-        let mut emit_item = items[0].clone();
-        emit_item.last_copy = Some(true); // 系统新复制的条目 = 上次复制
-        drop(items);
-        save_items(&app, &st.items.lock().unwrap());
-        // 类别数量上限：超出时删除最早的一条，并通知前端同步移除
-        let pruned = prune_by_limits(&app);
-        mark_last_copy(&app, emit_item.id);
-        let _ = app.emit_all(
-            "qp:clip",
-            serde_json::json!({ "item": emit_item, "removed": pruned }),
-        );
-    });
+    }
+    it.dt = now_iso();
+    let st = app.state::<History>();
+    let mut items = st.items.lock().unwrap();
+    it.id = next_id(&items);
+    items.insert(0, it);
+    items.truncate(LIMIT);
+    // 内容按类别落盘到各自文件夹
+    match items[0].cat.as_str() {
+        "text" | "note" => {
+            if let Some(b) = items[0].body.clone() {
+                write_text(app, items[0].id, &b);
+            }
+            // 表情私有格式（仅表情文本才有）
+            if items[0].cat == "text" {
+                save_pending_wx(app, items[0].id);
+            }
+            // 富文本（HTML）：同目录另存 .html，供"复制格式"回放
+            if let Some(h) = html {
+                let _ = std::fs::create_dir_all(text_dir(app));
+                let _ = std::fs::write(text_dir(app).join(format!("{}.html", items[0].id)), h);
+                items[0].has_rich = Some(true);
+            }
+        }
+        "file" => {
+            let srcs: Vec<String> = items[0]
+                .path
+                .clone()
+                .unwrap_or_default()
+                .split('|')
+                .map(|s| s.to_string())
+                .collect();
+            items[0].path = Some(snapshot_files(app, items[0].id, &srcs));
+        }
+        "img" => {
+            if let Some(img) = img {
+                if let Err(e) = persist_img(app, items[0].id, &img) {
+                    // 微信等来源的位图变体：save_to_path 可能失败，
+                    // 降级用 RGBA8 手工重编码（保证缩略图/粘贴可用）
+                    eprintln!("img save failed: {e}, fallback rgba8");
+                    fallback_persist_img(app, items[0].id, &img);
+                }
+            } else if let Some(p) = items[0].path.clone() {
+                // 图片文件条目（剪贴板无位图）：从原路径读取快照，保证缩略图/预览可用
+                if let Ok(im) = image::open(&p) {
+                    let d = img_dir(app);
+                    let _ = std::fs::create_dir_all(&d);
+                    if let Err(e) = im.save(d.join(format!("{}.png", items[0].id))) {
+                        eprintln!("img file snapshot failed: {e}");
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    let mut emit_item = items[0].clone();
+    emit_item.last_copy = Some(true); // 系统新复制的条目 = 上次复制
+    drop(items);
+    save_items(app, &st.items.lock().unwrap());
+    // 类别数量上限：超出时删除最早的一条，并通知前端同步移除
+    let pruned = prune_by_limits(app);
+    mark_last_copy(app, emit_item.id);
+    let _ = app.emit_all(
+        "qp:clip",
+        serde_json::json!({ "item": emit_item, "removed": pruned }),
+    );
 }
 
 /// 是否为常见位图扩展名。复制"图片文件"（如资源管理器复制 png）时剪贴板
@@ -502,36 +550,158 @@ fn is_img_file(p: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn poll_once(
-    ctx: &clipboard_rs::ClipboardContext,
-) -> Option<(ClipKey, Item, Option<clipboard_rs::RustImageData>, Option<String>)> {
+/// 剪贴板位图 → 图片条目。
+fn bitmap_found(img: clipboard_rs::RustImageData) -> Found {
+    let (w, h) = img.get_size();
+    let raw = img
+        .to_rgba8()
+        .map(|r| r.as_raw().clone())
+        .unwrap_or_default();
+    let key = ClipKey::Img(raw.clone());
+    let size = (w * h * 4) as u64;
+    let name = format!("截图_{}.png", Local::now().format("%Y%m%d_%H%M%S"));
+    (
+        key,
+        Item {
+            cat: "img".into(),
+            name: Some(name),
+            res: Some(format!("{w} × {h}")),
+            size: Some(fmt_size(size)),
+            sha: Some(rgba_sha256(&raw)),
+            ..Default::default()
+        },
+        Some(img),
+        None,
+    )
+}
+
+/// 是否为纯表情码文本（如 `[微笑]`、`[微笑][流泪]`）。
+/// 仅纯表情码才按文字收录；`[图片]` 等系统占位符不在此列。
+fn is_emoji_text(t: &str) -> bool {
+    if t.is_empty() || t.len() > 512 {
+        return false;
+    }
+    let mut rest = t.trim();
+    let mut n = 0usize;
+    while !rest.is_empty() {
+        let Some(after) = rest.strip_prefix('[') else {
+            return false;
+        };
+        let Some(end) = after.find(']') else {
+            return false;
+        };
+        let name = &after[..end];
+        if name.is_empty() || name.chars().count() > 12 {
+            return false;
+        }
+        if matches!(
+            name,
+            "图片" | "文件" | "视频" | "语音" | "链接" | "位置" | "名片" | "小程序" | "动画表情"
+        ) {
+            return false;
+        }
+        n += 1;
+        rest = after[end + 1..].trim_start();
+    }
+    n > 0
+}
+
+/// 本轮剪贴板待入库的内容（通常 1 条）。
+/// 批量复制多张图片（如企业微信多选表情）时，文件列表里每一项都是一张图，
+/// 传统做法会整体归入「文件」导致点击粘贴不出图；这里拆成多条图片记录。
+fn poll_items(ctx: &clipboard_rs::ClipboardContext) -> Vec<Found> {
+    // 每轮先清掉上一轮的残留；仅本轮识别到表情时重新抓取
+    *PENDING_WX.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    // 企业微信/微信的表情消息：剪贴板同时带图片与文件，但 UnicodeText 是
+    // `[微笑][流泪]` 这样的表情码。表情应当按文字入库（粘贴回聊天框即还原为表情），
+    // 不能因为同时存在图片就误判成图片；同时抓取私有格式供粘贴时回放。
+    if let Ok(t) = ctx.get_text() {
+        let t = t.trim();
+        if is_emoji_text(t) {
+            let fmts = crate::wxclip::capture();
+            if !fmts.is_empty() {
+                *PENDING_WX.lock().unwrap_or_else(|p| p.into_inner()) = Some(fmts);
+            }
+            return vec![(
+                ClipKey::Text(t.to_string()),
+                Item {
+                    cat: "text".into(),
+                    body: Some(t.to_string()),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )];
+        }
+    }
+    if let Ok(img) = ctx.get_image() {
+        return vec![bitmap_found(img)];
+    }
+    if let Ok(files) = ctx.get_files() {
+        let mut uniq: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for f in files {
+            if seen.insert(f.clone()) {
+                uniq.push(f);
+            }
+        }
+        // 仅在多张、均为可解码图片时拆分（单张交给 poll_once 统一处理）
+        if (2..=16).contains(&uniq.len())
+            && uniq.iter().all(|f| {
+                is_img_file(f)
+                    && std::fs::metadata(f)
+                        .map(|m| m.len() > 0 && m.len() <= 30 * 1024 * 1024)
+                        .unwrap_or(false)
+            })
+        {
+            let mut out = Vec::new();
+            for f in &uniq {
+                let Ok(im) = image::open(f) else {
+                    out.clear();
+                    break;
+                };
+                let (w, h) = (im.width(), im.height());
+                let raw = im.to_rgba8().into_raw();
+                let csize = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+                let name = PathBuf::from(f)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                out.push((
+                    ClipKey::Img(raw.clone()),
+                    Item {
+                        cat: "img".into(),
+                        name: Some(name),
+                        res: Some(format!("{w} × {h}")),
+                        size: Some(fmt_size(csize)),
+                        sha: Some(rgba_sha256(&raw)),
+                        path: Some(f.clone()),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                ));
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+    }
+    poll_once(ctx).into_iter().collect()
+}
+
+fn poll_once(ctx: &clipboard_rs::ClipboardContext) -> Option<Found> {
     // 图片优先：图片有独立分类，不应归入"文件"。复制图片（如微信复制聊天图）时
     // 剪贴板会同时投递文件路径列表与位图，按图片数据判定才正确。
     if let Ok(img) = ctx.get_image() {
-        let (w, h) = img.get_size();
-        let raw = img
-            .to_rgba8()
-            .map(|r| r.as_raw().clone())
-            .unwrap_or_default();
-        let key = ClipKey::Img(raw.clone());
-        let size = (w * h * 4) as u64;
-        let name = format!("截图_{}.png", Local::now().format("%Y%m%d_%H%M%S"));
-        return Some((
-            key,
-            Item {
-                cat: "img".into(),
-                name: Some(name),
-                res: Some(format!("{w} × {h}")),
-                size: Some(fmt_size(size)),
-                sha: Some(rgba_sha256(&raw)),
-                ..Default::default()
-            },
-            Some(img),
-            None,
-        ));
+        return Some(bitmap_found(img));
     }
     // 文件（复制文件时剪贴板也可能带文本路径）
     if let Ok(files) = ctx.get_files() {
+        // 同一文件可能被重复列出（如企业微信多选表情），先去重保持顺序
+        let mut files = files;
+        let mut seen = std::collections::HashSet::new();
+        files.retain(|p| seen.insert(p.clone()));
         if !files.is_empty() {
             // 单个图片文件（剪贴板无位图，如资源管理器复制 png）→ 归入图片分类，
             // 解码快照保证缩略图/预览可用；非图片或多文件仍按文件收录
@@ -716,6 +886,7 @@ pub fn history_remove(app: AppHandle, id: u64) {
         if it.cat == "text" || it.cat == "note" {
             let _ = std::fs::remove_file(text_dir(&app).join(format!("{id}.txt")));
             let _ = std::fs::remove_file(text_dir(&app).join(format!("{id}.html")));
+            let _ = std::fs::remove_file(text_dir(&app).join(format!("{id}.wxclip")));
         } else if it.cat == "img" {
             let _ = std::fs::remove_file(img_dir(&app).join(format!("{id}.png")));
         } else if it.cat == "file" {
@@ -821,11 +992,19 @@ fn mark_copied(app: &AppHandle, key: ClipKey) {
 }
 
 #[tauri::command]
-pub fn clipboard_set_text(app: AppHandle, text: String) -> Result<(), String> {
+pub fn clipboard_set_text(app: AppHandle, text: String, id: Option<u64>) -> Result<(), String> {
     mark_copied(&app, ClipKey::Text(text.clone()));
     let _g = CLIP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let ctx = clipboard_rs::ClipboardContext::new().map_err(|e| e.to_string())?;
-    ctx.set_text(text).map_err(|e| e.to_string())
+    ctx.set_text(text).map_err(|e| e.to_string())?;
+    // 表情条目：补写企业微信/微信的私有格式，粘贴时才会还原成表情而不是 "[微笑]" 字面量
+    if let Some(id) = id {
+        let p = text_dir(&app).join(format!("{id}.wxclip"));
+        if let Ok(fmts) = crate::wxclip::load(&p) {
+            crate::wxclip::apply(&fmts);
+        }
+    }
+    Ok(())
 }
 
 /// 复制条目为富文本（HTML 格式回放；无 HTML 时回退纯文本）
