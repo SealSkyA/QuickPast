@@ -9,7 +9,7 @@
 
 | # | 文件 | 平台 | 大小 | SHA256 |
 |---|---|---|---|---|
-| 1 | `QuickCopy_0.3.4_x64-setup.exe` | Windows x64 安装包（NSIS） | 5,939,008 B | `be5793d378f5fec76098ced89f5132809bc271df346bad1b320b6e40d67df715` |
+| 1 | `QuickCopy_0.3.4_x64-setup.exe` | Windows x64 安装包（NSIS） | 5,940,723 B | `261c9333c6f34c8c7f48fff20369cce2a1721a34e9c5b66bdf6e187b3bc5cef4` |
 | 2 | `QuickCopy_0.3.4.apk` | Android 安装包（Flutter release） | 55,585,707 B | `2069b4d496148523f28af02cca487b4fe8b4942368985ee7a908732108371a26` |
 
 - PC/手机产物本地构建；Linux arm64 deb 由 GitHub Actions（tag `v*`）自动构建并追加到 Release。
@@ -37,6 +37,7 @@ certutil -hashfile QuickCopy_0.3.4.apk SHA256
   `WeChat_RichEdit_Format` / 文件路径等私有剪贴板格式）。
 - 批量复制多张图片时按图片条目逐张入库，修复路径重复与误归「文件」。
 - 文字条目内容溢出时，悬停显示全文浮层（新拟物风格）。
+- 呼出后点击窗口外任意位置自动隐藏到系统托盘（置顶状态下保持显示）；文件传输页不做高斯模糊。
 - 手机端本次仅同步版本号与更新日志，无功能变更。
 
 ## 约定（强制）

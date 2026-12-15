@@ -43,7 +43,7 @@ body{
 .wrap{max-width:none;margin:0;min-height:100vh}
 /* 呼出主界面时高斯模糊：只作用于主界面，设置页/关于页不模糊；鼠标移入后平滑恢复 */
 #win-main{transition:filter .18s ease}
-body.summon-blur #win-main{filter:blur(7px);transition:none}
+body.summon-blur:not(.on-file) #win-main{filter:blur(7px);transition:none}
 
 /* ── 图标 ── */
 .ico{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;
@@ -708,6 +708,10 @@ const QP = (window.__TAURI__ && window.__TAURI__.invoke) ? window.__TAURI__ : nu
 // window.QP 判断会误走「无 Tauri」分支，导致标题栏按钮无反应
 window.QP = QP;
 function qpInvoke(cmd, args){ if(QP) return QP.invoke(cmd, args||{}); return Promise.reject('no-tauri'); }
+// 原生文件/目录对话框打开期间，窗口会失焦；此计数器避免被「失焦自动隐藏」误判为点击外部。
+let qpDialogBusy = 0;
+function qpDialogBegin(){ qpDialogBusy++; }
+function qpDialogEnd(){ if(qpDialogBusy>0) qpDialogBusy--; }
 let DATA = [];
 let catNow = 'all', editMode = false, picked = [];
 let MENUS = {
@@ -736,6 +740,9 @@ function svg(p){ return '<svg class="ico" viewBox="0 0 24 24">'+ (p||'') +'</svg
 
 /* ═══════ 页面切换 ═══════ */
 function switchPage(p){
+  // 文件传输页不做高斯模糊（切过去时立即清除已有模糊）
+  document.body.classList.toggle('on-file', p==='file');
+  if(p==='file') document.body.classList.remove('summon-blur');
   document.querySelectorAll('#win-main .t-tab').forEach((t,i)=>t.classList.toggle('on', (p==='quick'&&i===0)||(p==='file'&&i===1)));
   document.getElementById('pg-quick').classList.toggle('on', p==='quick');
   document.getElementById('pg-file').classList.toggle('on', p==='file');
@@ -1148,6 +1155,7 @@ async function saveAs(id){
   const dlgsave = (o) => qpInvoke('qp_pick_save', {}).then(p => p || null);
   const dlgopen = (o) => qpInvoke('qp_pick_dir', {}).then(p => p || null);
   try{
+    qpDialogBegin();
     if(d.cat==='img'){
       const dest = await dlgsave({defaultPath:d.name||'image.png', title:'另存为'});
       if(!dest) return;
@@ -1160,6 +1168,7 @@ async function saveAs(id){
       toast('该条目不支持另存为', true);
     }
   }catch(e){ toast('另存为失败：'+(e||''), true); }
+  finally { qpDialogEnd(); }
 }
 /* 复制为富文本（HTML 格式；无格式时回退纯文本） */
 function copyRich(id){
@@ -1479,6 +1488,7 @@ function pickType(el,name){
     // 改用 tauri-plugin-dialog 原生选择框，直接返回磁盘绝对路径。
     const pickP = (name==='文件夹') ? qpInvoke('qp_pick_dir', {}).then(d => d ? [d] : []) : qpInvoke('qp_pick_files', {}).then(a => a || []);
     // 文件→qp_pick_files（多选）；文件夹→qp_pick_dir（单选）→ 归一成数组
+    qpDialogBegin();
     pickP.then(paths=>{
       if(!paths) return;
       if(typeof paths==='string') paths=[paths];
@@ -1492,6 +1502,7 @@ function pickType(el,name){
       renderSel();
       toast('已添加 '+n+' 项');
     }).catch(e=>toast('选择文件失败：'+e, true));
+    pickP.catch(()=>{}).then(()=>{}).finally(qpDialogEnd);
     return;
   }
   if(name==='粘贴板'){
@@ -1966,8 +1977,12 @@ renderList(); renderDevs(); loadFav();
   let blurOn = true, pointerInside = false, summonAt = 0;
   const setSummonBlur = on => document.body.classList.toggle('summon-blur', !!on);
   /* 呼出必模糊：不依赖指针状态。窗口 show 时的杂散事件可能先于 / 紧随 focus，
-     故鼠标解除需等 100ms，避免呼出瞬间被误解除。 */
-  const summonBlur = () => { if (!blurOn) return; summonAt = Date.now(); setSummonBlur(true); };
+     故鼠标解除需等 100ms，避免呼出瞬间被误解除。文件传输页不模糊。 */
+  const summonBlur = () => {
+    if (!blurOn) return;
+    if (document.body.classList.contains('on-file')) { setSummonBlur(false); return; }
+    summonAt = Date.now(); setSummonBlur(true);
+  };
   const unblurByPointer = () => {
     if (Date.now() - summonAt < 100) return;
     setSummonBlur(false);
@@ -1977,7 +1992,7 @@ renderList(); renderDevs(); loadFav();
     blurOn = !!(el && el.checked);
     T.invoke('set_setting', { key: 'blurOn', value: blurOn }).catch(() => {});
     if (!blurOn) setSummonBlur(false);
-    else if (!pointerInside) setSummonBlur(true);
+    else if (!pointerInside && !document.body.classList.contains('on-file')) setSummonBlur(true);
     if (typeof toast === 'function') toast(blurOn ? '已开启高斯模糊：呼出时模糊，鼠标移入恢复' : '已关闭高斯模糊');
   };
   T.invoke('get_setting', { key: 'blurOn' }).then(v => {
@@ -1987,19 +2002,33 @@ renderList(); renderDevs(); loadFav();
       if (!v) setSummonBlur(false);
     }
   }).catch(() => {});
-  listen('tauri://focus', summonBlur);
-  listen('tauri://blur', () => { pointerInside = false; });
-  window.addEventListener('focus', summonBlur);
-  window.addEventListener('blur', () => { pointerInside = false; });
+  // 呼出后点击窗口外任意位置 → 缩小到系统托盘（置顶/批量编辑/原生对话框打开时不隐藏）
+  let autoHideReady = false, autoHiding = false, lastAutoHide = 0;
+  const onFocus = () => { autoHideReady = true; summonBlur(); };
+  const maybeAutoHide = () => {
+    pointerInside = false;
+    if (!autoHideReady || autoHiding) return;
+    if (qpDialogBusy > 0) return;
+    if (!window.QP) return;
+    if (document.getElementById('wPin').classList.contains('on')) return;
+    if (Date.now() - lastAutoHide < 400) return;
+    lastAutoHide = Date.now();
+    autoHiding = true;
+    qpInvoke('qp_window_hide').catch(()=>{}).finally(()=>{ autoHiding = false; });
+  };
+  listen('tauri://focus', onFocus);
+  listen('tauri://blur', maybeAutoHide);
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('blur', maybeAutoHide);
   document.documentElement.addEventListener('mouseenter', () => { pointerInside = true; unblurByPointer(); });
   document.documentElement.addEventListener('mouseleave', () => {
     pointerInside = false;
-    /* 鼠标离开窗口后恢复模糊：模糊应始终在“指针不在窗口内”时生效，而非仅呼出一次 */
-    if (blurOn) setSummonBlur(true);
+    /* 鼠标离开窗口后恢复模糊：模糊应始终在“指针不在窗口内”时生效，而非仅呼出一次；文件页除外 */
+    if (blurOn && !document.body.classList.contains('on-file')) setSummonBlur(true);
   });
   window.addEventListener('mousemove', () => { pointerInside = true; unblurByPointer(); });
   /* 启动时窗口可能已直接显示（非 --hidden），补一次可用态检测 */
-  setTimeout(() => { if (document.hasFocus()) summonBlur(); }, 800);
+  setTimeout(() => { if (document.hasFocus()) { autoHideReady = true; summonBlur(); } }, 800);
   /* —— 页面字号：启动时应用 —— */
   T.invoke('get_setting', { key: 'fontSize' }).then(v => {
     if (typeof applyFontSize === 'function') applyFontSize(typeof v === 'number' ? v : 14);
@@ -2287,12 +2316,14 @@ renderList(); renderDevs(); loadFav();
   /* —— 保存目录选择（系统对话框） —— */
   window.pickSaveDir = async function () {
     try {
+      qpDialogBegin();
       const sel = await qpInvoke('qp_pick_dir', {});
       if (typeof sel === 'string') {
         const inp = document.getElementById('saveDirInput');
         if (inp) inp.value = sel;
       }
     } catch (e) { if (typeof toast === 'function') toast('选择目录失败：' + e, true); }
+    finally { qpDialogEnd(); }
   };
 
   /* —— 高级设置：缓存 —— */
